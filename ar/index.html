@@ -1,0 +1,321 @@
+
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Arduino Smart Sensor</title>
+
+    <!-- Supabase 라이브러리 -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            padding: 30px 15px;
+            background: #111827;
+            color: white;
+            font-family: Arial, sans-serif;
+        }
+
+        .container {
+            max-width: 900px;
+            margin: auto;
+        }
+
+        h1 {
+            text-align: center;
+            margin-bottom: 10px;
+        }
+
+        .subtitle {
+            text-align: center;
+            color: #9ca3af;
+        }
+
+        .status {
+            text-align: center;
+            color: #4ade80;
+            margin: 25px 0;
+        }
+
+        .cards {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 20px;
+        }
+
+        .card {
+            background: #1f2937;
+            padding: 35px 20px;
+            border-radius: 15px;
+            text-align: center;
+        }
+
+        .card h2 {
+            color: #9ca3af;
+            font-size: 20px;
+        }
+
+        .value {
+            font-size: 48px;
+            font-weight: bold;
+            color: #38bdf8;
+            margin-top: 20px;
+        }
+
+        .history {
+            background: #1f2937;
+            padding: 20px;
+            border-radius: 15px;
+            margin-top: 25px;
+        }
+
+        .history h2 {
+            font-size: 20px;
+        }
+
+        .history-item {
+            padding: 12px 5px;
+            border-bottom: 1px solid #374151;
+            color: #d1d5db;
+            font-size: 14px;
+        }
+
+        .updated {
+            text-align: center;
+            color: #9ca3af;
+            margin-top: 25px;
+        }
+
+        @media (max-width: 550px) {
+            .cards {
+                grid-template-columns: 1fr;
+            }
+
+            .value {
+                font-size: 40px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <h1>Arduino Smart Sensor</h1>
+
+    <p class="subtitle">
+        Real-Time Temperature & Light Monitoring
+    </p>
+
+    <div class="status" id="status">
+        서버 연결 중...
+    </div>
+
+    <!-- 센서 데이터 -->
+    <div class="cards">
+
+        <div class="card">
+            <h2>Temperature</h2>
+
+            <div class="value">
+                <span id="temperature">--</span>℃
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>Light</h2>
+
+            <div class="value" id="light">
+                --
+            </div>
+        </div>
+
+    </div>
+
+    <!-- 최근 데이터 -->
+    <div class="history">
+
+        <h2>실시간 데이터 기록</h2>
+
+        <div id="historyList">
+            데이터 대기 중...
+        </div>
+
+    </div>
+
+    <p class="updated" id="updated">
+        최근 업데이트: --
+    </p>
+
+</div>
+
+<script>
+
+// =====================================
+// 1. Supabase 설정
+// =====================================
+
+const SUPABASE_URL =
+    "https://ypebpwvrxjfxcbftaogn.supabase.co";
+
+const SUPABASE_KEY =
+    "여기에_실제_Publishable_Key_입력";
+
+const db = window.supabase.createClient(
+    SUPABASE_URL,
+    SUPABASE_KEY
+);
+
+
+// =====================================
+// 2. 센서 데이터 화면 출력
+// =====================================
+
+function showData(data) {
+
+    document.getElementById("temperature").textContent =
+        Number(data.temperature).toFixed(1);
+
+    document.getElementById("light").textContent =
+        data.light;
+
+    document.getElementById("updated").textContent =
+        "최근 업데이트: " +
+        new Date(data.created_at).toLocaleString("ko-KR");
+
+    // 기록 추가
+    const historyList =
+        document.getElementById("historyList");
+
+    const item = document.createElement("div");
+
+    item.className = "history-item";
+
+    item.textContent =
+        "조도: " + data.light +
+        " | 온도: " + data.temperature + "℃" +
+        " | " +
+        new Date(data.created_at).toLocaleTimeString("ko-KR");
+
+    if (
+        historyList.children.length === 1 &&
+        historyList.textContent === "데이터 대기 중..."
+    ) {
+        historyList.innerHTML = "";
+    }
+
+    historyList.prepend(item);
+
+    // 최근 20개만 유지
+    while (historyList.children.length > 20) {
+        historyList.removeChild(historyList.lastChild);
+    }
+}
+
+
+// =====================================
+// 3. 기존 최신 데이터 불러오기
+// =====================================
+
+async function loadLatestData() {
+
+    const { data, error } = await db
+        .from("sensor_data")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(20);
+
+    if (error) {
+
+        document.getElementById("status").textContent =
+            "데이터 조회 오류: " + error.message;
+
+        console.error(error);
+
+        return;
+    }
+
+    if (data && data.length > 0) {
+
+        data.reverse().forEach(showData);
+
+    }
+}
+
+
+// =====================================
+// 4. 실시간 데이터 구독
+// =====================================
+
+function startRealtime() {
+
+    db.channel("sensor-realtime")
+
+        .on(
+            "postgres_changes",
+            {
+                event: "INSERT",
+                schema: "public",
+                table: "sensor_data"
+            },
+
+            (payload) => {
+
+                console.log("새로운 데이터:", payload.new);
+
+                showData(payload.new);
+
+            }
+        )
+
+        .subscribe((status) => {
+
+            const statusElement =
+                document.getElementById("status");
+
+            if (status === "SUBSCRIBED") {
+
+                statusElement.textContent =
+                    "● 실시간 서버 연결 완료";
+
+            } else if (status === "CHANNEL_ERROR") {
+
+                statusElement.textContent =
+                    "서버 연결 오류";
+
+            } else {
+
+                statusElement.textContent =
+                    "서버 상태: " + status;
+            }
+
+        });
+}
+
+
+// =====================================
+// 5. 웹사이트 실행
+// =====================================
+
+async function init() {
+
+    await loadLatestData();
+
+    startRealtime();
+
+}
+
+init();
+
+</script>
+
+</body>
+</html>
